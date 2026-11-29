@@ -1,62 +1,104 @@
-// Keyboard and mouse. Held keys walk and jump; the mouse aims at a cell; left click digs and right
-// click places; 1 to 3 pick the block. One-shot presses (start, pause, restart) are queued as bit
-// flags and taken once by the loop.
+// Keyboard and mouse, reduced to what the game asks each frame: which way to walk, whether jump
+// and place were pressed, the aimed point on the canvas, and whether the mine button is held.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+const LEFT_KEYS = new Set(['KeyA', 'ArrowLeft']);
+const RIGHT_KEYS = new Set(['KeyD', 'ArrowRight']);
+const JUMP_KEYS = new Set(['KeyW', 'ArrowUp', 'Space']);
 
-export function createInput(canvas, view) {
-  const held = new Set();
-  const mouse = { x: view.width / 2, y: view.height / 2, dig: false, place: false };
-  let actions = 0;
-  let slot = -1;
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.mouse = { x: 0, y: 0, left: false, right: false };
+    this.events = [];
+    this.jumpBuffer = 0;
+    this.placeBuffer = 0;
 
-  window.addEventListener('keydown', (event) => {
-    if (['Space', 'Enter'].includes(event.code) && !event.repeat) actions |= ACTION_CONFIRM;
-    if (['KeyP', 'Escape'].includes(event.code) && !event.repeat) actions |= ACTION_PAUSE;
-    if (/^Digit[1-3]$/.test(event.code)) slot = Number(event.code.slice(5)) - 1;
-    held.add(event.code);
-    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => held.delete(event.code));
-  window.addEventListener('blur', () => held.clear());
-  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-  canvas.addEventListener('pointermove', (event) => {
-    const box = canvas.getBoundingClientRect();
-    mouse.x = ((event.clientX - box.left) / box.width) * view.width;
-    mouse.y = ((event.clientY - box.top) / box.height) * view.height;
-  });
-  canvas.addEventListener('pointerdown', (event) => {
-    if (event.button === 0) mouse.dig = true;
-    if (event.button === 2) mouse.place = true;
-    actions |= ACTION_CONFIRM;
-  });
+    window.addEventListener('keydown', (event) => {
+      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+      if (!this.keys.has(event.code)) {
+        this.events.push({ type: 'key', code: event.code, key: event.key, repeat: event.repeat });
+        if (JUMP_KEYS.has(event.code) && !event.repeat) this.jumpBuffer = 0.14;
+      }
+      this.keys.add(event.code);
+    });
+    window.addEventListener('keyup', (event) => {
+      this.keys.delete(event.code);
+    });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.mouse.left = false;
+      this.mouse.right = false;
+    });
 
-  return {
-    mouse,
-    move() {
-      const left = held.has('KeyA') || held.has('ArrowLeft');
-      const right = held.has('KeyD') || held.has('ArrowRight');
-      return (right ? 1 : 0) - (left ? 1 : 0);
-    },
-    jump() {
-      return held.has('KeyW') || held.has('ArrowUp') || held.has('Space');
-    },
-    takeSlot() {
-      const taken = slot;
-      slot = -1;
-      return taken;
-    },
-    takeClicks() {
-      const clicks = { dig: mouse.dig, place: mouse.place };
-      mouse.dig = false;
-      mouse.place = false;
-      return clicks;
-    },
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+    canvas.addEventListener('mousemove', (event) => this.point(event));
+    canvas.addEventListener('mousedown', (event) => {
+      this.point(event);
+      if (event.button === 0) this.mouse.left = true;
+      if (event.button === 2) {
+        this.mouse.right = true;
+        this.placeBuffer = 0.14;
+      }
+      this.events.push({ type: 'click', button: event.button, x: this.mouse.x, y: this.mouse.y });
+      event.preventDefault();
+    });
+    window.addEventListener('mouseup', (event) => {
+      if (event.button === 0) this.mouse.left = false;
+      if (event.button === 2) this.mouse.right = false;
+    });
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
+  /** Turn a browser mouse event into logical canvas coordinates. */
+  point(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = this.canvas.width / rect.width;
+    const scaleY = this.canvas.height / rect.height;
+    this.mouse.x = (event.clientX - rect.left) * scaleX;
+    this.mouse.y = (event.clientY - rect.top) * scaleY;
+  }
+
+  get left() {
+    for (const code of this.keys) if (LEFT_KEYS.has(code)) return true;
+    return false;
+  }
+
+  get right() {
+    for (const code of this.keys) if (RIGHT_KEYS.has(code)) return true;
+    return false;
+  }
+
+  /** The sideways input as -1, 0 or 1. */
+  get move() {
+    return (this.right ? 1 : 0) - (this.left ? 1 : 0);
+  }
+
+  /** Take the key and click events since last frame, clearing them. */
+  drain() {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  /** How many seconds a pressed jump or place stays queued. */
+  tickBuffers(dt) {
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    this.placeBuffer = Math.max(0, this.placeBuffer - dt);
+  }
+
+  takeJump() {
+    if (this.jumpBuffer > 0) {
+      this.jumpBuffer = 0;
+      return true;
+    }
+    return false;
+  }
+
+  takePlace() {
+    if (this.placeBuffer > 0) {
+      this.placeBuffer = 0;
+      return true;
+    }
+    return false;
+  }
 }

@@ -1,78 +1,158 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one starts a fresh world from the seed
-// and plays the real rules forward: the digger walks, digs a shaft down toward the nearest gems and
-// builds a few blocks (the sand falls, as the twist says), so the same seed always gives the same frame.
-import { GEM, LAVA, STEP } from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// The four staged scenes the screenshot script captures. Each one arranges the world, the player and
+// the camera so a still frame tells the story of that moment: the title, gravity flipped at the sky
+// island, a player-built cabin, and the win screen.
 
-/** Hold the controls for `seconds` of play. */
-function play(game, seconds, controls) {
-  for (let t = 0; t < seconds; t += STEP) game.step(STEP, { move: 0, jump: false, slot: -1, dig: false, place: false, mouse: { x: 0, y: 0 }, ...controls });
+import { BLOCK, PLAYER, SKY, TILE, VIEW } from './config.js';
+
+/** Place the player standing under the sky island at column x (gravity up). */
+function hangUnderSky(game, x, offset = 0) {
+  const world = game.world;
+  let bottom = SKY.bottom;
+  // Only look above the gap: the first solid tile below y=26 is the sky island's lowest row.
+  for (let y = 26; y >= 0; y--) {
+    if (world.isSolid(x, y)) {
+      bottom = y;
+      break;
+    }
+  }
+  game.player.x = x + 0.5 + offset;
+  game.player.y = bottom + 1 + PLAYER.halfH - 0.12;
+  game.player.vy = 0;
+  game.player.vx = 0;
 }
 
-/** Dig straight down under the digger (both columns its body stands on) `depth` tiles, a tile at a time, falling as it goes. */
-function digDown(game, depth) {
-  for (let i = 0; i < depth; i += 1) {
-    const b = game.player.body;
-    const y = Math.floor(b.y + 1.75);
-    game.digAt(Math.floor(b.x), y);
-    game.digAt(Math.floor(b.x + 0.74), y);
-    play(game, 0.3, {});
+/** Find the tile a gem with this id sits in, or null. */
+function gemTile(world, id) {
+  for (let y = 0; y < 50; y++) {
+    for (let x = 0; x < 100; x++) {
+      if (world.gemAt(x, y) === id) return { x, y };
+    }
   }
+  return null;
 }
 
-/** Dig the cells beside the digger, `steps` columns toward `side` (-1 or 1), walking into the gap. */
-function tunnel(game, side, steps) {
-  for (let i = 0; i < steps; i += 1) {
-    const b = game.player.body;
-    const x = Math.floor(b.x + 0.35) + side;
-    const y = Math.floor(b.y + 1.2);
-    game.digAt(x, y);
-    game.digAt(x, y - 1);
-    play(game, 0.1, { move: side });
-  }
+/** Snap the camera to a tile-space point (center of view), clamped to the world. */
+function lookAt(game, tx, ty) {
+  const maxX = Math.max(0, 100 * TILE - VIEW.width);
+  const maxY = Math.max(0, 50 * TILE - VIEW.height);
+  game.camera = {
+    x: Math.max(0, Math.min(maxX, tx * TILE - VIEW.width / 2)),
+    y: Math.max(0, Math.min(maxY, ty * TILE - VIEW.height / 2)),
+  };
 }
 
-/**
- * Set `game` to the named scene (start, play or end; any other name is start), returning the best time
- * the screen shows.
- */
-export function stageShot(name, game) {
-  game.reset();
-  if (name !== 'play' && name !== 'end') {
-    game.run.mode = MODE_TITLE;
-    return 0;
+/** The ground island's grass line at a column: the first earth tile with earth beneath it. */
+function groundTop(world, x) {
+  const earth = new Set([BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.SAND]);
+  for (let y = 26; y < 48; y++) {
+    if (earth.has(world.get(x, y)) && earth.has(world.get(x, y + 1))) return y;
   }
-  game.run.mode = MODE_PLAY;
-  play(game, 0.5, {});
-  // Walk to the column above the shallowest gem and dig down to its row, then tunnel to it.
-  const b = game.player.body;
-  const gems = game.world.state.gems.slice().sort((p, q) => p[1] - q[1] || Math.abs(p[0] - b.x) - Math.abs(q[0] - b.x));
-  const [gx, gy] = gems[0];
-  const side = gx > b.x ? 1 : -1;
-  for (let i = 0; i < 400 && Math.floor(game.player.body.x + 0.35) !== gx - side * 3; i += 1) play(game, 0.05, { move: side, jump: true });
-  play(game, 0.6, {});
-  digDown(game, Math.max(0, gy - Math.floor(game.player.body.y + 1.7) + 1));
-  tunnel(game, side, 4);
-  if (game.world.get(gx, gy) === GEM) game.digAt(gx, gy);
-  // Build a short stair back up: dirt, then sand on it, which holds; sand placed over the gap would drop.
-  game.run.slot = 0;
-  const px = Math.floor(game.player.body.x + 0.35) - side;
-  const py = Math.floor(game.player.body.y);
-  game.placeAt(px, py);
-  game.run.slot = 1;
-  game.placeAt(px, py - 1);
-  play(game, 1.2, {});
-  game.run.time += 71;
-  game.run.message = `Gem ${game.run.gems} of 6`;
+  return 37;
+}
+
+/** Put a small cabin of wood, stone and leaves on the ground around column cx. */
+function buildCabin(game, cx) {
+  const world = game.world;
+  const top = groundTop(world, cx);
+  // Clear the air the cabin and its little yard occupy, so no tree grows through the roof.
+  for (let x = cx - 7; x <= cx + 9; x++) {
+    for (let y = top - 10; y < top; y++) {
+      if (world.get(x, y) !== BLOCK.AIR) world.set(x, y, BLOCK.AIR);
+    }
+  }
+  // Stone footing set into the grass line.
+  for (let x = cx - 3; x <= cx + 4; x++) world.set(x, top, BLOCK.STONE);
+  // Walls three high.
+  for (let y = top - 3; y <= top - 1; y++) {
+    world.set(cx - 3, y, BLOCK.WOOD);
+    world.set(cx + 4, y, BLOCK.WOOD);
+  }
+  // A doorway post inside, and a window of skystone.
+  world.set(cx + 1, top - 1, BLOCK.WOOD);
+  world.set(cx, top - 2, BLOCK.SKYSTONE);
+  // Leaf roof, wider than the walls, with skystone at the ridge.
+  for (let x = cx - 5; x <= cx + 6; x++) world.set(x, top - 4, BLOCK.LEAVES);
+  for (let x = cx - 4; x <= cx + 5; x++) world.set(x, top - 5, BLOCK.LEAVES);
+  world.set(cx - 1, top - 5, BLOCK.SKYSTONE);
+  world.set(cx, top - 5, BLOCK.SKYSTONE);
+  world.set(cx + 1, top - 5, BLOCK.SKYSTONE);
+  // A little sand path and a lantern post.
+  world.set(cx + 7, top - 1, BLOCK.SAND);
+  world.set(cx + 8, top - 1, BLOCK.SAND);
+  world.set(cx + 7, top - 2, BLOCK.WOOD);
+  world.set(cx + 7, top - 3, BLOCK.LEAVES);
+  game.blocksPlaced = 41;
+  return { top };
+}
+
+export function stageShot(game, name) {
+  game.staged = false;
+  if (name === 'start') {
+    game.mode = 'title';
+    const spawn = game.world.spawnPoint();
+    game.player.x = spawn.x;
+    game.player.y = spawn.y;
+    game.player.face = 1;
+    game.gravity = 1;
+    game.camera = { x: 768, y: 514 };
+    return;
+  }
+
+  if (name === 'play') {
+    game.mode = 'playing';
+    game.staged = true;
+    game.gravity = -1;
+    game.gems[0] = true;
+    game.gems[2] = true;
+    game.lives = 2;
+    game.oresMined = 9;
+    game.blocksPlaced = 12;
+    game.elapsed = 74;
+    const target = gemTile(game.world, 1) ?? gemTile(game.world, 3);
+    if (target) {
+      hangUnderSky(game, target.x);
+      game.aim = { x: target.x, y: target.y, id: BLOCK.GEM, solid: true, inReach: true, dist: 1.2 };
+      game.mineTarget = { x: target.x, y: target.y };
+      game.mineProgress = 0.55;
+      lookAt(game, target.x, target.y + 2.5);
+      game.particles.burst(target.x + 0.5, target.y + 0.5, ['#ffb03a', '#ffe6a8', '#ffffff'], 14, 4);
+    } else {
+      hangUnderSky(game, 50);
+      lookAt(game, 50, 22);
+    }
+    return;
+  }
+
+  if (name === 'build') {
+    game.mode = 'playing';
+    game.staged = true;
+    game.gravity = 1;
+    game.gems[0] = true;
+    game.gems[1] = true;
+    game.gems[3] = true;
+    game.lives = 3;
+    game.oresMined = 15;
+    const { top } = buildCabin(game, 38);
+    game.player.x = 33.5;
+    game.player.y = top - PLAYER.halfH - 0.02;
+    game.player.face = 1;
+    game.aim = { x: 34, y: top - 3, id: BLOCK.AIR, solid: false, inReach: true, dist: 2 };
+    lookAt(game, 37, top - 3);
+    return;
+  }
+
   if (name === 'end') {
-    // Head for the nearest lava pool and dig down into it, as a greedy digger does: the run ends in the lava.
-    let lavaX = -1;
-    for (let x = 0; x < game.world.width; x += 1) if (game.world.get(x, game.world.height - 3) === LAVA && (lavaX < 0 || Math.abs(x - game.player.body.x) < Math.abs(lavaX - game.player.body.x))) lavaX = x;
-    const way = lavaX > game.player.body.x ? 1 : -1;
-    for (let i = 0; i < 60 && (lavaX + 0.5 - (game.player.body.x + 0.375)) * way > 0.5; i += 1) tunnel(game, way, 1);
-    for (let i = 0; i < 60 && game.run.mode === MODE_PLAY; i += 1) digDown(game, 1);
-    game.run.time += 40;
+    game.mode = 'win';
+    game.staged = true;
+    game.gravity = -1;
+    game.gems = new Array(6).fill(true);
+    game.lives = 2;
+    game.oresMined = 17;
+    game.blocksPlaced = 24;
+    game.elapsed = 118;
+    hangUnderSky(game, 46);
+    lookAt(game, 47, 14);
+    game.aim = null;
+    game.mineTarget = null;
   }
-  return 0;
 }
-
