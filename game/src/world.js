@@ -14,11 +14,21 @@ function rollingSurface(x, seed) {
   return GROUND.surface + Math.round(Math.sin(x * 0.16 + seed * 0.7) * 1.4 + Math.sin(x * 0.37 + seed * 0.31) * 0.7);
 }
 
-/** The sky island's underside; it hangs a little lower in its middle. */
+/** The sky island's underside: a rolling lip that swells downwards in the middle. */
 function skyUnderside(x, seed) {
   const middle = (SKY.left + SKY.right) / 2;
   const bulge = Math.cos(((x - middle) / ((SKY.right - SKY.left) / 2)) * Math.PI * 0.5);
-  return SKY.bottom + Math.round(Math.sin(x * 0.23 + seed * 0.4) * 0.9 - bulge * 0.6);
+  const ripple = Math.sin(x * 0.23 + seed * 0.4) * 1.35 + Math.sin(x * 0.61 + seed * 0.2) * 0.55;
+  return SKY.bottom + Math.round(ripple - bulge * 0.8);
+}
+
+/** How thick the sky island is at a column: a soft, uneven hull rather than a slab. */
+function skyThickness(x, seed) {
+  const middle = (SKY.left + SKY.right) / 2;
+  const half = (SKY.right - SKY.left) / 2;
+  const taper = Math.max(0, 1 - Math.pow(Math.abs(x - middle) / (half + 1), 2.6));
+  const swell = Math.sin(x * 0.27 + seed * 0.9) * 1.5 + Math.cos(x * 0.11 + seed * 0.4) * 1.2;
+  return Math.max(3, Math.round(2 + SKY.depth * taper + swell));
 }
 
 export class World {
@@ -83,6 +93,7 @@ export class World {
     this.pads.clear();
     this.carveGround();
     this.carveSky();
+    this.plantOutcrops();
     this.growTrees();
     this.addPads();
   }
@@ -118,18 +129,20 @@ export class World {
         else if (depth >= 8 && r < 0.055) this.set(x, y, BLOCK.GOLD);
         else if (depth >= 10 && r < 0.028) this.set(x, y, BLOCK.CRYSTAL);
       }
+      // Lumen pockets are rare and scattered: one shared roll per column, deep in the rock.
+      if (rng() < 0.055) {
+        const y = top + 5 + Math.floor(rng() * 8);
+        if (this.get(x, y) === BLOCK.STONE) this.set(x, y, BLOCK.LUMEN);
+      }
     }
   }
 
   /** The upper island, hanging upside down: skygrass on both faces, skystone and skysilver inside, six gems below. */
   carveSky() {
     const rng = mulberry32(this.seed * 1597334677 + 91);
-    const cx = (SKY.left + SKY.right) / 2;
-    const half = (SKY.right - SKY.left) / 2;
     for (let x = SKY.left; x <= SKY.right; x++) {
       const bottom = skyUnderside(x, this.seed);
-      const taper = Math.max(0, 1 - Math.pow(Math.abs(x - cx) / (half + 1), 2.6));
-      const depth = Math.max(2, Math.round(1 + SKY.depth * taper));
+      const depth = skyThickness(x, this.seed);
       for (let d = 0; d < depth; d++) {
         const y = bottom - d;
         if (!this.inside(x, y)) continue;
@@ -138,15 +151,16 @@ export class World {
         this.set(x, y, id);
       }
     }
-    // Skysilver and a little gold deep in the sky rock.
+    // Skysilver and a little gold deep in the sky rock; lumen grows in its dim pockets.
     for (let x = SKY.left + 1; x < SKY.right; x++) {
       const bottom = skyUnderside(x, this.seed);
-      for (let y = bottom - SKY.depth; y <= bottom - 1; y++) {
+      for (let y = bottom - skyThickness(x, this.seed); y <= bottom - 1; y++) {
         if (!this.inside(x, y) || this.get(x, y) !== BLOCK.SKYSTONE) continue;
         const r = rng();
         if (r < 0.16) this.set(x, y, BLOCK.SKYSILVER);
         else if (r < 0.2) this.set(x, y, BLOCK.GOLD);
         else if (r < 0.215) this.set(x, y, BLOCK.CRYSTAL);
+        else if (r < 0.235) this.set(x, y, BLOCK.LUMEN);
       }
     }
     // Six gems set into the island's underside, spread across its width; each hides in a pocket
@@ -162,21 +176,55 @@ export class World {
     }
   }
 
+  /** Three detached rock shards drifting under the sky island, between it and the ground. */
+  plantOutcrops() {
+    const rng = mulberry32(this.seed * 92821 + 405);
+    // Clear of the spawn column (30) and the staged cabin (around 38), so neither the mining
+    // reach nor the build scene has an outcrop hanging in it.
+    const anchors = [SKY.left + 16, Math.round((SKY.left + SKY.right) / 2) + 5, SKY.right - 8];
+    for (const anchor of anchors) {
+      const cx = anchor + between(rng, -1, 1);
+      const cy = skyUnderside(cx, this.seed) + between(rng, 7, 10);
+      const halfW = between(rng, 2, 3);
+      const halfH = between(rng, 1, 2);
+      const rock = [];
+      for (let dx = -halfW; dx <= halfW; dx++) {
+        const edge = Math.abs(dx) / (halfW + 0.6);
+        const height = Math.max(1, Math.round(halfH + 1 - edge * (halfH + 1)));
+        for (let dy = 0; dy < height; dy++) {
+          const x = cx + dx;
+          const y = cy + dy;
+          if (!this.inside(x, y) || this.get(x, y) !== AIR) continue;
+          this.set(x, y, dy === height - 1 ? BLOCK.SKYGRASS : BLOCK.SKYSTONE);
+          if (dy < height - 1) rock.push([x, y]);
+        }
+      }
+      // A lumen nodule can grow in the shard's rock, never floating free beside it.
+      if (rock.length > 0 && rng() < 0.6) {
+        const [x, y] = rock[Math.floor(rng() * rock.length)];
+        this.set(x, y, BLOCK.LUMEN);
+      }
+    }
+  }
+
   /** Three or four trees on the ground island, with round leafy crowns. */
   growTrees() {
     const rng = mulberry32(this.seed * 3665989 + 7);
     const count = between(rng, 3, 4);
     const used = new Set();
+    // The spawn column, the ground flip pad and the staged cabin site stay clear of trunks.
+    const anchors = [30, 35, 38];
+    const clear = (x) => anchors.every((a) => Math.abs(x - a) > 4) && [...used].every((u) => Math.abs(u - x) > 8);
     for (let t = 0; t < count; t++) {
-      let x = 0;
-      for (let tries = 0; tries < 32; tries++) {
-        x = between(rng, GROUND.left + 8, GROUND.right - 8);
-        // Never crowd the spawn or the flip pad: a trunk around the player would trap it.
-        if (Math.abs(x - 30) < 7) continue;
-        if (Math.abs(x - 35) < 4) continue;
-        if ([...used].every((u) => Math.abs(u - x) > 8)) break;
+      let x = null;
+      for (let tries = 0; tries < 48; tries++) {
+        const candidate = between(rng, GROUND.left + 8, GROUND.right - 8);
+        if (clear(candidate)) {
+          x = candidate;
+          break;
+        }
       }
-      if (Math.abs(x - 30) < 7) continue;
+      if (x === null) continue;
       used.add(x);
       const top = rollingSurface(x, this.seed);
       const trunk = between(rng, 3, 5);

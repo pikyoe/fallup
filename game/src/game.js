@@ -11,7 +11,7 @@ import { stageShot } from './shots.js';
 import { World } from './world.js';
 
 /** Block ids that count as ore when mined. */
-const ORES = new Set([BLOCK.COPPER, BLOCK.IRON, BLOCK.GOLD, BLOCK.CRYSTAL, BLOCK.SKYSILVER]);
+const ORES = new Set([BLOCK.COPPER, BLOCK.IRON, BLOCK.GOLD, BLOCK.CRYSTAL, BLOCK.SKYSILVER, BLOCK.LUMEN]);
 
 export class Game {
   constructor(canvas, options = {}) {

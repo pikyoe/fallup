@@ -48,6 +48,7 @@ export const BLOCK = {
   GEM: 13,
   SKYSILVER: 14,
   PAD: 15,
+  LUMEN: 16,
 };
 
 /**
@@ -72,6 +73,7 @@ export const BLOCKS = [
   { name: 'Sky Gem', solid: true, hardness: 1.5, loose: false, base: '#2b3352', top: null, shade: null },
   { name: 'Skysilver Ore', solid: true, hardness: 1.2, loose: false, base: '#49587a', top: null, shade: '#dfe6f7' },
   { name: 'Flip Pad', solid: false, hardness: 0, loose: false, base: '#3b2f57', top: null, shade: '#ffcf5c' },
+  { name: 'Lumen Ore', solid: true, hardness: 1.35, loose: false, base: '#5d6879', top: null, shade: '#86f7e4' },
 ];
 
 /** The six sky gems, in the order the HUD shows them. */
